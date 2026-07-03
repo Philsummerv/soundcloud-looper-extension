@@ -1,0 +1,96 @@
+#scl-panel {
+  position: fixed;
+  top: 90px;
+  right: 16px;
+  z-index: 2147483647;
+  width: 230px;
+  background: #1c1c1f;
+  color: #f4f4f5;
+  font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif;
+  border: 1px solid #3a3a3f;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  overflow: hidden;
+}
+
+#scl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: #ff5500;
+  color: #fff;
+  cursor: move;
+  font-weight: 600;
+}
+
+#scl-collapse {
+  background: rgba(255, 255, 255, 0.2);
+  border: none;
+  color: #fff;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+#scl-body { padding: 10px; }
+
+.scl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.scl-row:last-child { margin-bottom: 0; }
+
+.scl-btn {
+  background: #2e2e33;
+  color: #f4f4f5;
+  border: 1px solid #44444a;
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.scl-btn:hover { background: #3a3a41; }
+.scl-ghost { background: transparent; }
+
+.scl-time {
+  flex: 1 1 auto;
+  width: 100%;
+  background: #111114;
+  border: 1px solid #44444a;
+  border-radius: 6px;
+  color: #f4f4f5;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scl-toggles {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.scl-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+#scl-status {
+  font-size: 11px;
+  color: #a1a1aa;
+  flex: 1 1 auto;
+  text-align: right;
+}
