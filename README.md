@@ -7,10 +7,14 @@ required.
 
 ```
 soundcloud-looper/
-├── manifest.json    # Chrome MV3 extension manifest
-├── inject.js        # main-world interceptor: captures the audio element, loops it
-├── content.js       # floating UI panel, storage, export/import
-├── styles.css       # panel styling
+├── manifest.json      # Chrome MV3 extension manifest
+├── inject.js          # main-world interceptor: captures the audio element, loops it
+├── content.js         # floating UI panel, storage, export/import
+├── styles.css         # panel styling
+├── icons/             # extension icons (16/48/128)
+├── make_icons.py      # regenerates the icons
+├── PRIVACY.md         # privacy policy (used for the Web Store listing)
+├── STORE_LISTING.md   # copy/answers for the Web Store submission
 └── README.md
 ```
 

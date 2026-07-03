@@ -1,3 +1,6 @@
+# Build artifact (regenerate with make_icons.py + the zip step)
+soundcloud-looper-extension.zip
+
 # OS / editor cruft
 .DS_Store
 Thumbs.db
