@@ -4,3 +4,6 @@ soundcloud-looper-extension.zip
 # OS / editor cruft
 .DS_Store
 Thumbs.db
+
+# Generated store screenshot (rebuild with make_screenshot.py)
+store-screenshot.png
