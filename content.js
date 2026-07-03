@@ -1,21 +1,18 @@
-// SoundCloud Segment Looper — content script (the whole extension).
+// SoundCloud Segment Looper — content script (UI + persistence).
 //
-// Responsibilities:
-//   * Find SoundCloud's active <audio> element and enforce a loop on it.
-//   * Render a small floating panel: set-start/end live, typed MM:SS, toggles.
-//   * Persist loop points per track in chrome.storage.sync so they sync across
-//     the user's signed-in Chrome browsers and survive reloads.
-//   * Export / import the whole loop library as a JSON file — no server needed.
+// SoundCloud plays audio through a detached media element that no DOM query
+// can reach, so the actual reading/seeking/looping lives in inject.js (running
+// in the page's main world). This script owns the floating panel, saves loops
+// in chrome.storage.sync, and talks to inject.js over window.postMessage:
 //
-// This is self-contained: no backend, no host permissions. Everything the
-// extension needs lives in the browser, which is what the Chrome Web Store
-// requires. Default behavior: reset on leave (Save OFF).
+//   inject.js -> here : { __scl:"time", time, hasMedia, paused }   (every 100ms)
+//   here -> inject.js : { __scl:"cmd", action:"setLoop"|"seek", ... }
+//
+// Fully self-contained: no backend, no host permissions.
 
 (() => {
   "use strict";
 
-  const POLL_MS = 100;      // how often we enforce the loop boundary
-  const EDGE = 0.05;        // seconds before `end` we snap back to `start`
   const KEY = (track) => "loop:" + track;
 
   const state = {
@@ -25,6 +22,31 @@
     save: false,            // remember this track's loop?
     track: location.pathname,
   };
+
+  // Live playback info, pushed from inject.js.
+  let lastTime = null;      // current playback position (seconds) or null
+  let hasMedia = false;     // has inject.js captured a media element yet?
+
+  // ---- bridge to the main-world interceptor -----------------------------
+  const postCmd = (obj) => window.postMessage({ __scl: "cmd", ...obj }, "*");
+
+  // Push the current loop parameters down to the enforcer.
+  const pushLoop = () =>
+    postCmd({
+      action: "setLoop",
+      start: state.start,
+      end: state.end,
+      enabled: state.enabled,
+    });
+
+  window.addEventListener("message", (e) => {
+    if (e.source !== window) return;
+    const d = e.data;
+    if (!d || d.__scl !== "time") return;
+    lastTime = d.time;
+    hasMedia = d.hasMedia;
+    renderStatus();
+  });
 
   // ---- utilities --------------------------------------------------------
   const fmt = (s) => {
@@ -50,28 +72,6 @@
     }
     const v = parseFloat(txt);
     return isNaN(v) ? null : v;
-  };
-
-  // SoundCloud's SPA can hold several <audio> elements (current track, a
-  // preloaded next track, etc.), and the first one in the DOM is not
-  // necessarily the one playing. Prefer the element that's actually active:
-  // playing over paused, then whichever has advanced furthest / is most ready.
-  const getAudio = () => {
-    const audios = document.querySelectorAll("audio");
-    if (audios.length === 0) return null;
-    if (audios.length === 1) return audios[0];
-    let best = null;
-    let bestScore = -Infinity;
-    for (const a of audios) {
-      // Rank: playing (+1e6) dominates; then readiness; then progress.
-      const score =
-        (a.paused ? 0 : 1e6) + (a.readyState || 0) * 1e3 + (a.currentTime || 0);
-      if (score > bestScore) {
-        bestScore = score;
-        best = a;
-      }
-    }
-    return best || audios[0];
   };
 
   // ---- persistence (chrome.storage.sync) --------------------------------
@@ -108,6 +108,7 @@
       state.save = true;
       state.enabled = true;
       syncInputs();
+      pushLoop();
       renderStatus();
     }
   }
@@ -161,8 +162,7 @@
         }
         if (Object.keys(toSet).length) {
           await chrome.storage.sync.set(toSet);
-          // If the current track was imported, reflect it immediately.
-          await loadSaved();
+          await loadSaved(); // reflect current track if it was imported
         }
         setStatus(`imported ${Object.keys(toSet).length} loop(s)`);
       } catch (e) {
@@ -171,22 +171,6 @@
     });
     input.click();
   }
-
-  // ---- the loop enforcer ------------------------------------------------
-  setInterval(() => {
-    if (!state.enabled || state.start == null || state.end == null) return;
-    const audio = getAudio();
-    if (!audio || audio.paused) return;
-    const t = audio.currentTime;
-    // Only enforce the End boundary. We deliberately do NOT yank playback back
-    // when the user scrubs to before Start — that fights manual seeking. The
-    // loop simply repeats each time playback reaches End.
-    if (t >= state.end - EDGE) {
-      try {
-        audio.currentTime = state.start;
-      } catch (_) {}
-    }
-  }, POLL_MS);
 
   // ---- detect track changes (SoundCloud is a single-page app) -----------
   setInterval(() => {
@@ -197,6 +181,7 @@
       state.enabled = false;
       state.save = false;
       syncInputs();
+      pushLoop();
       renderStatus();
       loadSaved();
     }
@@ -256,20 +241,20 @@
       status: panel.querySelector("#scl-status"),
     };
 
-    // Live "mark current position" buttons.
+    // Live "mark current position" buttons — read the time inject.js pushes.
     els.setStart.addEventListener("click", () => {
-      const a = getAudio();
-      if (!a) return;
-      state.start = a.currentTime;
+      if (lastTime == null) return;
+      state.start = lastTime;
       if (state.end == null) state.enabled = els.enabled.checked;
       syncInputs();
+      pushLoop();
       persist();
     });
     els.setEnd.addEventListener("click", () => {
-      const a = getAudio();
-      if (!a) return;
-      state.end = a.currentTime;
+      if (lastTime == null) return;
+      state.end = lastTime;
       syncInputs();
+      pushLoop();
       persist();
     });
 
@@ -278,23 +263,23 @@
       const v = parseTime(els.start.value);
       if (v != null) state.start = v;
       syncInputs();
+      pushLoop();
       persist();
     });
     els.end.addEventListener("change", () => {
       const v = parseTime(els.end.value);
       if (v != null) state.end = v;
       syncInputs();
+      pushLoop();
       persist();
     });
 
     els.enabled.addEventListener("change", () => {
       state.enabled = els.enabled.checked;
-      if (state.enabled) {
-        const a = getAudio();
-        if (a && state.start != null) {
-          try { a.currentTime = state.start; } catch (_) {}
-        }
+      if (state.enabled && state.start != null) {
+        postCmd({ action: "seek", time: state.start });
       }
+      pushLoop();
     });
 
     els.save.addEventListener("change", () => {
@@ -308,6 +293,7 @@
       state.start = state.end = null;
       state.enabled = false;
       syncInputs();
+      pushLoop();
       if (state.save) removeSaved();
       renderStatus();
     });
@@ -350,6 +336,10 @@
     if (!els.status) return;
     if (statusOverride) {
       els.status.textContent = statusOverride;
+      return;
+    }
+    if (!hasMedia) {
+      els.status.textContent = "waiting for audio — press play ▶";
       return;
     }
     const have = state.start != null && state.end != null
