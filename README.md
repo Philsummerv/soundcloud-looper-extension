@@ -1,50 +1,23 @@
 # SoundCloud Segment Looper
 
-Loop a chosen segment of a SoundCloud track. A small JavaScript shim (the
-Chrome extension) does the actual looping on the page; a local **Python
-backend** stores, lists, and exports your saved loop points per track.
+A Chrome extension that loops a chosen segment of a SoundCloud track. Set the
+start and end points live while a track plays, fine-tune them by typing, and
+optionally save loops per track — everything runs in the browser, no server
+required.
 
 ```
 soundcloud-looper/
-├── server.py        # Python backend (storage/list/export) — no dependencies
 ├── manifest.json    # Chrome MV3 extension manifest
-├── background.js    # service worker: the only thing that talks to the backend
-├── content.js       # the JS shim: looping logic + floating UI panel
+├── content.js       # looping logic, floating UI panel, storage, export/import
 ├── styles.css       # panel styling
-└── loops.json       # created on first save (your loop library)
+└── README.md
 ```
 
-## Why this split?
-
-Only JavaScript running on soundcloud.com can read/seek the audio, so the
-looping itself has to be JS. Everything else — persisting loops, listing them,
-exporting the library — is handled by Python. The extension never calls the
-backend directly from the page (SoundCloud's security policy blocks that);
-instead the content script messages the service worker, which makes the HTTP
-call.
-
-## Setup
-
-### 1. Start the Python backend
-
-```bash
-cd soundcloud-looper
-python server.py
-```
-
-You should see `SoundCloud Looper backend → http://127.0.0.1:8765`.
-Use `--port 9000` to change the port (also update the two `8765` references in
-`manifest.json` and `background.js` if you do).
-
-> The extension still works with the backend **off** — saved loops just fall
-> back to the browser's local storage. The backend is what gives you a single
-> `loops.json` library you can list and export.
-
-### 2. Load the extension
+## Install (developer mode)
 
 1. Open `chrome://extensions`
 2. Turn on **Developer mode** (top right)
-3. Click **Load unpacked** and select the `soundcloud-looper` folder
+3. Click **Load unpacked** and select this folder
 4. Open any track on https://soundcloud.com and press play
 
 A small orange **🔁 Segment Looper** panel appears top-right (drag it anywhere).
@@ -58,37 +31,30 @@ A small orange **🔁 Segment Looper** panel appears top-right (drag it anywhere
 - **Loop** — toggle looping on/off. When on, playback snaps back to Start each
   time it reaches End.
 - **Save this track** — when checked, the loop is remembered for this exact
-  track URL and re-loads automatically next time. When unchecked (the default),
-  the loop resets when you leave the page.
+  track URL and re-loads automatically next time. Saved loops sync across the
+  Chrome browsers you're signed into (via `chrome.storage.sync`). When
+  unchecked (the default), the loop resets when you leave the page.
 - **Clear** — wipe the current loop (and its saved copy if saving was on).
+- **Export / Import** — download your whole loop library as a JSON file, or
+  load one back in (handy for backup or moving between machines).
 
-The status line shows the current loop and whether it's stored in the backend
-(`backend ✓`) or the local-storage fallback (`local only`).
+The status line shows the current loop and whether it's saved.
 
-## Managing your loop library (backend endpoints)
+## How it works
 
-With the server running:
-
-- List everything you've saved:
-  ```bash
-  curl http://127.0.0.1:8765/loops
-  ```
-- Export to a timestamped file (the response carries a download filename):
-  ```bash
-  curl -OJ http://127.0.0.1:8765/export
-  ```
-- A single track's loop:
-  ```bash
-  curl "http://127.0.0.1:8765/loop?track=/artist/track-name"
-  ```
-
-Tracks are keyed by their URL path (e.g. `/artist/track-name`).
+Only JavaScript running on soundcloud.com can read and seek the audio, so the
+looping happens in a content script (`content.js`). Loop points are stored in
+`chrome.storage.sync`, so there's no backend and nothing to run — the extension
+is fully self-contained and ready for the Chrome Web Store.
 
 ## Notes & limits
 
+- Loops are keyed by the track's URL path (e.g. `/artist/track-name`).
 - Looping precision is ~0.1s (the boundary is polled every 100 ms). Tighten
-  `POLL_MS`/`EDGE` in `content.js` if you want it snappier.
-- If SoundCloud restructures its player, the audio lookup
-  (`document.querySelector("audio")`) may need revisiting — that's the one
-  brittle point.
-- The backend listens only on `127.0.0.1`, so it's not exposed to your network.
+  `POLL_MS` / `EDGE` in `content.js` if you want it snappier.
+- SoundCloud can keep several `<audio>` elements around; the extension picks the
+  one that's actually playing. If SoundCloud significantly restructures its
+  player, that lookup (`getAudio()` in `content.js`) is the one brittle point.
+- `chrome.storage.sync` limits: ~100 KB total, 8 KB per item, 512 items — far
+  more than enough for loop points. If you somehow exceed it, use Export to back
+  up and prune.

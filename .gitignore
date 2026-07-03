@@ -1,6 +1,3 @@
-# Generated loop library (created on first save)
-loops.json
-
-# Python cache
-__pycache__/
-*.pyc
+# OS / editor cruft
+.DS_Store
+Thumbs.db

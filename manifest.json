@@ -2,15 +2,8 @@
   "manifest_version": 3,
   "name": "SoundCloud Segment Looper",
   "version": "1.0.0",
-  "description": "Loop specific segments of a SoundCloud track. Live set-start/end, typed MM:SS, optional per-track saving via a local Python backend.",
+  "description": "Loop specific segments of a SoundCloud track. Set start/end live, type MM:SS, and optionally save loops per track (synced across your Chrome).",
   "permissions": ["storage"],
-  "host_permissions": [
-    "http://127.0.0.1:8765/*",
-    "http://localhost:8765/*"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
   "content_scripts": [
     {
       "matches": ["https://soundcloud.com/*"],

@@ -1,20 +1,22 @@
-// SoundCloud Segment Looper — content script (the JS shim).
+// SoundCloud Segment Looper — content script (the whole extension).
 //
 // Responsibilities:
-//   * Find SoundCloud's <audio> element and enforce a loop on it.
+//   * Find SoundCloud's active <audio> element and enforce a loop on it.
 //   * Render a small floating panel: set-start/end live, typed MM:SS, toggles.
-//   * Persist loop points per track via the Python backend (with a
-//     chrome.storage.local fallback so saving still works if the backend
-//     happens to be offline). Default behavior: reset on leave (save OFF).
+//   * Persist loop points per track in chrome.storage.sync so they sync across
+//     the user's signed-in Chrome browsers and survive reloads.
+//   * Export / import the whole loop library as a JSON file — no server needed.
 //
-// Only the JS layer can touch SoundCloud audio, so the actual looping lives
-// here; the backend just stores/serves the points.
+// This is self-contained: no backend, no host permissions. Everything the
+// extension needs lives in the browser, which is what the Chrome Web Store
+// requires. Default behavior: reset on leave (Save OFF).
 
 (() => {
   "use strict";
 
   const POLL_MS = 100;      // how often we enforce the loop boundary
   const EDGE = 0.05;        // seconds before `end` we snap back to `start`
+  const KEY = (track) => "loop:" + track;
 
   const state = {
     start: null,            // seconds
@@ -22,7 +24,6 @@
     enabled: false,         // looping active?
     save: false,            // remember this track's loop?
     track: location.pathname,
-    backendOk: false,
   };
 
   // ---- utilities --------------------------------------------------------
@@ -73,60 +74,34 @@
     return best || audios[0];
   };
 
-  const send = (action, payload) =>
-    new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage({ action, payload }, (resp) =>
-          resolve(resp || { ok: false, error: "no response" })
-        );
-      } catch (e) {
-        resolve({ ok: false, error: String(e) });
-      }
-    });
-
-  // ---- persistence ------------------------------------------------------
+  // ---- persistence (chrome.storage.sync) --------------------------------
   async function persist() {
     if (!state.save || state.start == null || state.end == null) return;
-    const payload = {
+    const record = {
       track: state.track,
       start: state.start,
       end: state.end,
       title: document.title.replace(/\s*\|\s*SoundCloud.*$/i, "").trim(),
+      updated: new Date().toISOString(),
     };
-    const resp = await send("saveLoop", payload);
-    if (resp && resp.ok) {
-      state.backendOk = true;
-    } else {
-      // Backend offline — keep saving working via local storage.
-      state.backendOk = false;
-      try {
-        await chrome.storage.local.set({ ["loop:" + state.track]: payload });
-      } catch (_) {}
-    }
+    try {
+      await chrome.storage.sync.set({ [KEY(state.track)]: record });
+    } catch (_) {}
     renderStatus();
   }
 
   async function removeSaved() {
-    await send("deleteLoop", { track: state.track });
     try {
-      await chrome.storage.local.remove("loop:" + state.track);
+      await chrome.storage.sync.remove(KEY(state.track));
     } catch (_) {}
   }
 
   async function loadSaved() {
-    // Try backend first, then local fallback.
-    const resp = await send("getLoop", { track: state.track });
     let rec = null;
-    if (resp && resp.ok && resp.data && resp.data.start != null) {
-      rec = resp.data;
-      state.backendOk = true;
-    } else {
-      if (resp && resp.ok) state.backendOk = true;
-      try {
-        const got = await chrome.storage.local.get("loop:" + state.track);
-        rec = got["loop:" + state.track] || null;
-      } catch (_) {}
-    }
+    try {
+      const got = await chrome.storage.sync.get(KEY(state.track));
+      rec = got[KEY(state.track)] || null;
+    } catch (_) {}
     if (rec && rec.start != null && rec.end != null) {
       state.start = Number(rec.start);
       state.end = Number(rec.end);
@@ -135,6 +110,66 @@
       syncInputs();
       renderStatus();
     }
+  }
+
+  // ---- export / import --------------------------------------------------
+  async function exportLoops() {
+    let all = {};
+    try {
+      all = await chrome.storage.sync.get(null);
+    } catch (_) {}
+    const loops = {};
+    for (const [k, v] of Object.entries(all)) {
+      if (k.startsWith("loop:") && v && v.start != null) loops[v.track || k.slice(5)] = v;
+    }
+    const blob = new Blob(
+      [JSON.stringify({ loops, exported: new Date().toISOString() }, null, 2)],
+      { type: "application/json" }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "sc-loops.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function importLoops() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/json,.json";
+    input.addEventListener("change", async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const loops = parsed.loops || parsed; // tolerate raw {track: rec} too
+        const toSet = {};
+        for (const [track, rec] of Object.entries(loops)) {
+          if (rec && rec.start != null && rec.end != null) {
+            toSet[KEY(track)] = {
+              track,
+              start: Number(rec.start),
+              end: Number(rec.end),
+              title: rec.title || "",
+              updated: rec.updated || new Date().toISOString(),
+            };
+          }
+        }
+        if (Object.keys(toSet).length) {
+          await chrome.storage.sync.set(toSet);
+          // If the current track was imported, reflect it immediately.
+          await loadSaved();
+        }
+        setStatus(`imported ${Object.keys(toSet).length} loop(s)`);
+      } catch (e) {
+        setStatus("import failed: bad file");
+      }
+    });
+    input.click();
   }
 
   // ---- the loop enforcer ------------------------------------------------
@@ -169,6 +204,7 @@
 
   // ---- UI ---------------------------------------------------------------
   let els = {};
+  let statusOverride = null; // transient message shown briefly
 
   function buildPanel() {
     const panel = document.createElement("div");
@@ -193,7 +229,11 @@
         </div>
         <div class="scl-row">
           <button id="scl-clear" class="scl-btn scl-ghost">Clear</button>
-          <span id="scl-status">backend: …</span>
+          <button id="scl-export" class="scl-btn scl-ghost" title="Download all saved loops">Export</button>
+          <button id="scl-import" class="scl-btn scl-ghost" title="Load loops from a file">Import</button>
+        </div>
+        <div class="scl-row">
+          <span id="scl-status">no loop set</span>
         </div>
       </div>
     `;
@@ -211,6 +251,8 @@
       enabled: panel.querySelector("#scl-enabled"),
       save: panel.querySelector("#scl-save"),
       clear: panel.querySelector("#scl-clear"),
+      export: panel.querySelector("#scl-export"),
+      import: panel.querySelector("#scl-import"),
       status: panel.querySelector("#scl-status"),
     };
 
@@ -270,6 +312,9 @@
       renderStatus();
     });
 
+    els.export.addEventListener("click", exportLoops);
+    els.import.addEventListener("click", importLoops);
+
     els.collapse.addEventListener("click", () => {
       const hidden = els.body.style.display === "none";
       els.body.style.display = hidden ? "" : "none";
@@ -291,13 +336,26 @@
     els.save.checked = state.save;
   }
 
+  // Show a transient message (import result, etc.) then fall back to status.
+  function setStatus(msg) {
+    statusOverride = msg;
+    renderStatus();
+    setTimeout(() => {
+      statusOverride = null;
+      renderStatus();
+    }, 2500);
+  }
+
   function renderStatus() {
     if (!els.status) return;
-    const where = state.backendOk ? "backend ✓" : "local only";
+    if (statusOverride) {
+      els.status.textContent = statusOverride;
+      return;
+    }
     const have = state.start != null && state.end != null
       ? `${fmt(state.start)} → ${fmt(state.end)}`
       : "no loop set";
-    els.status.textContent = `${have} · ${state.save ? where : "not saved"}`;
+    els.status.textContent = `${have} · ${state.save ? "saved (synced)" : "not saved"}`;
   }
 
   function makeDraggable(panel, handle) {
@@ -324,11 +382,6 @@
   function boot() {
     if (document.getElementById("scl-panel")) return;
     buildPanel();
-    // Probe backend so the status line is honest from the start.
-    send("health").then((r) => {
-      state.backendOk = !!(r && r.ok);
-      renderStatus();
-    });
     loadSaved();
   }
 
